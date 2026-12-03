@@ -17,8 +17,8 @@ Planned.
 
 ## Roadmap
 
-- [ ] Basic user interface
-- [ ] Local: navigating through folders and files
+- [*] Basic user interface
+- [*] Local: navigating through folders and files
 - [ ] Server connection settings
 - [ ] Connecting to the server
 - [ ] Server: navigating through folders and files

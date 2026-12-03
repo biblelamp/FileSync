@@ -12,7 +12,7 @@ public class MainFrame extends JFrame {
 
         setTitle("FileSync");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setSize(1400, 900);
+        setSize(1024, 768);
         setLocationRelativeTo(null);
 
         initUi();

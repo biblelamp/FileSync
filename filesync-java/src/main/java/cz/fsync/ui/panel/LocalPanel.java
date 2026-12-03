@@ -1,22 +1,187 @@
 package cz.fsync.ui.panel;
 
+import cz.fsync.service.FileEntry;
+import cz.fsync.service.FileService;
 import cz.fsync.ui.table.FileTableModel;
 
 import javax.swing.*;
+import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 
 public class LocalPanel extends JPanel {
+
+    private final FileTableModel tableModel = new FileTableModel();
+    private final FileService fileService = new FileService();
+    private final JLabel headerLabel = new JLabel();
+    private Path currentDirectory = Path.of(System.getProperty("user.home"));
+    private SwingWorker<List<FileEntry>, Void> loadingWorker;
 
     public LocalPanel() {
 
         setLayout(new BorderLayout());
 
-        JLabel titleLabel = new JLabel("LOCAL");
-        titleLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
+        headerLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
 
-        JTable table = new JTable(new FileTableModel());
+        JTable table = new JTable(tableModel);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        table.setDefaultRenderer(Object.class, new FileEntryRenderer());
+        table.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent event) {
+                if (event.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(event)) {
+                    int row = table.rowAtPoint(event.getPoint());
+                    if (row >= 0) {
+                        table.setRowSelectionInterval(row, row);
+                        openSelectedEntry(table);
+                    }
+                }
+            }
+        });
+        table.getInputMap(JComponent.WHEN_FOCUSED)
+                .put(KeyStroke.getKeyStroke("ENTER"), "openSelectedEntry");
+        table.getActionMap().put("openSelectedEntry", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent event) {
+                openSelectedEntry(table);
+            }
+        });
 
-        add(titleLabel, BorderLayout.NORTH);
-        add(new JScrollPane(table), BorderLayout.CENTER);
+        add(headerLabel, BorderLayout.NORTH);
+        JScrollPane scrollPane = new JScrollPane(table);
+        scrollPane.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent event) {
+                setColumnWidths(table, scrollPane.getViewport().getExtentSize().width);
+            }
+        });
+        add(scrollPane, BorderLayout.CENTER);
+        SwingUtilities.invokeLater(() ->
+                setColumnWidths(table, scrollPane.getViewport().getExtentSize().width));
+
+        loadDirectory(currentDirectory);
+    }
+
+    private static void setColumnWidths(JTable table, int availableWidth) {
+        int nameWidth = availableWidth * 50 / 100;
+        int sizeWidth = availableWidth * 20 / 100;
+        int modifiedWidth = availableWidth - nameWidth - sizeWidth;
+
+        table.getColumnModel().getColumn(0).setPreferredWidth(nameWidth);
+        table.getColumnModel().getColumn(0).setWidth(nameWidth);
+        table.getColumnModel().getColumn(1).setPreferredWidth(sizeWidth);
+        table.getColumnModel().getColumn(1).setWidth(sizeWidth);
+        table.getColumnModel().getColumn(2).setPreferredWidth(modifiedWidth);
+        table.getColumnModel().getColumn(2).setWidth(modifiedWidth);
+    }
+
+    private void openSelectedEntry(JTable table) {
+        int selectedRow = table.getSelectedRow();
+        if (selectedRow < 0) {
+            return;
+        }
+
+        int modelRow = table.convertRowIndexToModel(selectedRow);
+        FileEntry entry = tableModel.getEntryAt(modelRow);
+        if (!entry.directory()) {
+            return;
+        }
+
+        Path destination = fileService.resolveDirectoryEntry(currentDirectory, entry);
+        if (destination != null) {
+            loadDirectory(destination);
+        }
+    }
+
+    private void loadDirectory(Path directory) {
+        currentDirectory = directory;
+        headerLabel.setText("LOCAL → Loading...");
+        headerLabel.setToolTipText(directory.toString());
+
+        if (loadingWorker != null) {
+            loadingWorker.cancel(true);
+        }
+
+        SwingWorker<List<FileEntry>, Void> worker =
+                new SwingWorker<>() {
+            @Override
+            protected List<FileEntry> doInBackground() throws IOException {
+                return fileService.listDirectory(directory);
+            }
+
+            @Override
+            protected void done() {
+                if (loadingWorker != this) {
+                    return;
+                }
+                try {
+                    tableModel.setEntries(get());
+                    headerLabel.setText("LOCAL → " + directory);
+                } catch (CancellationException e) {
+                    return;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    headerLabel.setText("LOCAL → " + directory + " — Loading was interrupted.");
+                    tableModel.setEntries(List.of());
+                } catch (ExecutionException e) {
+                    tableModel.setEntries(List.of());
+                    Throwable cause = e.getCause();
+                    String message = cause.getMessage();
+                    headerLabel.setText("LOCAL → " + directory + " — Could not read directory: "
+                            + (message == null ? cause.getClass().getSimpleName() : message));
+                }
+            }
+        };
+        loadingWorker = worker;
+        worker.execute();
+    }
+
+    private static class FileEntryRenderer extends DefaultTableCellRenderer {
+
+        @Override
+        public Component getTableCellRendererComponent(
+                JTable table,
+                Object value,
+                boolean selected,
+                boolean focused,
+                int row,
+                int column
+        ) {
+            Component cell = super.getTableCellRendererComponent(
+                    table, value, selected, focused, row, column);
+            setHorizontalAlignment(column == 1 ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+
+            int modelRow = table.convertRowIndexToModel(row);
+            FileEntry entry = ((FileTableModel) table.getModel()).getEntryAt(modelRow);
+            setFont(table.getFont().deriveFont(
+                    entry.directory() ? Font.BOLD : Font.PLAIN));
+
+            if (!selected) {
+                setBackground(table.getBackground());
+                if (entry.hidden()) {
+                    setForeground(blend(table.getForeground(), table.getBackground(), 0.55));
+                } else {
+                    setForeground(table.getForeground());
+                }
+            }
+            return cell;
+        }
+
+        private static Color blend(Color foreground, Color background, double backgroundWeight) {
+            double foregroundWeight = 1 - backgroundWeight;
+            return new Color(
+                    (int) (foreground.getRed() * foregroundWeight
+                            + background.getRed() * backgroundWeight),
+                    (int) (foreground.getGreen() * foregroundWeight
+                            + background.getGreen() * backgroundWeight),
+                    (int) (foreground.getBlue() * foregroundWeight
+                            + background.getBlue() * backgroundWeight)
+            );
+        }
     }
 }
