@@ -22,5 +22,5 @@ Planned.
 - [*] Saving settings to a file + application icon
 - [*] Server settings + connection to the server 
 - [*] Server: navigating through folders and files
-- [ ] Copying files and folders
+- [ ] Copying and moving files and folders
 - [ ] Folder synchronization
