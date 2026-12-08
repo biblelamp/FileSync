@@ -1,0 +1,171 @@
+package cz.fsync.ui;
+
+import cz.fsync.settings.AppSettings;
+
+import javax.swing.*;
+import java.awt.*;
+
+public class SettingsDialog extends JDialog {
+
+    private final AppSettings appSettings;
+    private final JTextField hostField = new JTextField();
+    private final JSpinner portField = new JSpinner(
+            new SpinnerNumberModel(22, 1, 65535, 1));
+    private final JTextField usernameField = new JTextField();
+    private final JPasswordField passwordField = new JPasswordField();
+    private final JTextField remoteDirectoryField = new JTextField("/");
+
+    public SettingsDialog(Frame owner, AppSettings appSettings) {
+        super(owner, "Server Settings", true);
+        this.appSettings = appSettings;
+
+        setIconImage(loadApplicationIcon());
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setResizable(false);
+        setSize(420, 270);
+        setLocationRelativeTo(owner);
+
+        initUi();
+        loadSettings();
+    }
+
+    private Image loadApplicationIcon() {
+        java.net.URL iconUrl = getClass().getResource("/icons/filesync.png");
+        return iconUrl == null ? null : new ImageIcon(iconUrl).getImage();
+    }
+
+    private void initUi() {
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        GridBagConstraints labelConstraints = new GridBagConstraints();
+        labelConstraints.gridx = 0;
+        labelConstraints.anchor = GridBagConstraints.WEST;
+        labelConstraints.insets = new Insets(4, 4, 4, 8);
+
+        GridBagConstraints fieldConstraints = new GridBagConstraints();
+        fieldConstraints.gridx = 1;
+        fieldConstraints.weightx = 1;
+        fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
+        fieldConstraints.insets = new Insets(4, 0, 4, 4);
+
+        addField(form, labelConstraints, fieldConstraints, "Host:", hostField, 0);
+        addField(form, labelConstraints, fieldConstraints, "Port:", portField, 1);
+        addField(form, labelConstraints, fieldConstraints, "Username:", usernameField, 2);
+        addPasswordField(form, labelConstraints, fieldConstraints, 3);
+        addField(
+                form,
+                labelConstraints,
+                fieldConstraints,
+                "Remote directory:",
+                remoteDirectoryField,
+                4);
+
+        JButton cancelButton = new JButton("Cancel");
+        cancelButton.addActionListener(event -> dispose());
+
+        JButton saveButton = new JButton("Save");
+        saveButton.addActionListener(event -> saveSettings());
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.setBorder(BorderFactory.createEmptyBorder(0, 12, 12, 12));
+        buttons.add(cancelButton);
+        buttons.add(saveButton);
+
+        JPanel footer = new JPanel(new BorderLayout());
+        //footer.add(new JSeparator(SwingConstants.HORIZONTAL), BorderLayout.NORTH);
+        footer.add(buttons, BorderLayout.SOUTH);
+
+        getContentPane().setLayout(new BorderLayout());
+        getContentPane().add(form, BorderLayout.CENTER);
+        getContentPane().add(footer, BorderLayout.SOUTH);
+        getRootPane().setDefaultButton(saveButton);
+    }
+
+    private void addField(
+            JPanel form,
+            GridBagConstraints labelConstraints,
+            GridBagConstraints fieldConstraints,
+            String label,
+            JComponent field,
+            int row) {
+        labelConstraints.gridy = row;
+        fieldConstraints.gridy = row;
+        form.add(new JLabel(label), labelConstraints);
+        form.add(field, fieldConstraints);
+    }
+
+    private void addPasswordField(
+            JPanel form,
+            GridBagConstraints labelConstraints,
+            GridBagConstraints fieldConstraints,
+            int row) {
+        char defaultEchoChar = passwordField.getEchoChar();
+        JToggleButton revealPasswordButton = new JToggleButton("Show");
+        revealPasswordButton.setMargin(new Insets(2, 6, 2, 6));
+        revealPasswordButton.addActionListener(event -> {
+            if (revealPasswordButton.isSelected()) {
+                passwordField.setEchoChar((char) 0);
+                revealPasswordButton.setText("Hide");
+            } else {
+                passwordField.setEchoChar(defaultEchoChar);
+                revealPasswordButton.setText("Show");
+            }
+        });
+
+        JPanel passwordPanel = new JPanel(new BorderLayout(4, 0));
+        passwordPanel.add(passwordField, BorderLayout.CENTER);
+        passwordPanel.add(revealPasswordButton, BorderLayout.EAST);
+
+        labelConstraints.gridy = row;
+        fieldConstraints.gridy = row;
+        form.add(new JLabel("Password:"), labelConstraints);
+        form.add(passwordPanel, fieldConstraints);
+    }
+
+    private void loadSettings() {
+        AppSettings.SshState state = appSettings.loadSshState();
+        hostField.setText(state.host());
+        portField.setValue(state.port());
+        usernameField.setText(state.username());
+        passwordField.setText(state.password());
+        remoteDirectoryField.setText(state.remoteDirectory());
+    }
+
+    private void saveSettings() {
+        String host = hostField.getText().trim();
+        String username = usernameField.getText().trim();
+        String remoteDirectory = remoteDirectoryField.getText().trim();
+
+        if (host.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Enter the SSH server host.",
+                    "Invalid settings",
+                    JOptionPane.WARNING_MESSAGE);
+            hostField.requestFocusInWindow();
+            return;
+        }
+        if (username.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Enter the SSH username.",
+                    "Invalid settings",
+                    JOptionPane.WARNING_MESSAGE);
+            usernameField.requestFocusInWindow();
+            return;
+        }
+
+        int port = ((Number) portField.getValue()).intValue();
+        if (remoteDirectory.isEmpty()) {
+            remoteDirectory = "/";
+        }
+
+        appSettings.saveSshState(new AppSettings.SshState(
+                host,
+                port,
+                username,
+                new String(passwordField.getPassword()),
+                remoteDirectory));
+        dispose();
+    }
+}

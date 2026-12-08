@@ -1,8 +1,17 @@
 package cz.fsync.ui;
 
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.Appender;
+import ch.qos.logback.core.AppenderBase;
+import net.schmizz.sshj.SSHClient;
+import net.schmizz.sshj.sftp.SFTPClient;
+import net.schmizz.sshj.transport.verification.PromiscuousVerifier;
 import cz.fsync.settings.AppSettings;
 import cz.fsync.ui.panel.LocalPanel;
 import cz.fsync.ui.panel.RemotePanel;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.awt.*;
@@ -10,11 +19,20 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.concurrent.ExecutionException;
 
 public class MainFrame extends JFrame {
 
     private final AppSettings appSettings = new AppSettings();
     private Rectangle normalBounds;
+    private StatusBar statusBar;
+    private ToolbarPanel toolbar;
+    private SSHClient sshClient;
+    private SFTPClient sftpClient;
+    private SwingWorker<Void, String> connectWorker;
+    private ConnectionProgressDialog connectionProgressDialog;
+    private ch.qos.logback.classic.Logger connectionLogRoot;
+    private Appender<ILoggingEvent> connectionLogAppender;
 
     public MainFrame() {
 
@@ -61,11 +79,18 @@ public class MainFrame extends JFrame {
         }
     }
 
+    private void openSettings() {
+        SettingsDialog dialog = new SettingsDialog(this, appSettings);
+        dialog.setVisible(true);
+    }
+
     private void initUi() {
 
         setLayout(new BorderLayout());
 
-        ToolbarPanel toolbar = new ToolbarPanel();
+        toolbar = new ToolbarPanel(
+                event -> openSettings(),
+                event -> toggleConnection());
 
         LocalPanel localPanel = new LocalPanel();
         RemotePanel remotePanel = new RemotePanel();
@@ -92,6 +117,7 @@ public class MainFrame extends JFrame {
 
             @Override
             public void windowClosing(WindowEvent event) {
+                disconnect();
                 localPanel.saveSettings();
                 boolean fullscreen =
                         (getExtendedState() & MAXIMIZED_BOTH) != 0;
@@ -114,6 +140,178 @@ public class MainFrame extends JFrame {
 
         add(toolbar, BorderLayout.NORTH);
         add(splitPane, BorderLayout.CENTER);
-        add(new StatusBar(), BorderLayout.SOUTH);
+        statusBar = new StatusBar();
+        add(statusBar, BorderLayout.SOUTH);
+    }
+
+    private void toggleConnection() {
+        if (sshClient != null && sshClient.isConnected()) {
+            disconnect();
+            return;
+        }
+        connect();
+    }
+
+    private void connect() {
+        AppSettings.SshState state = appSettings.loadSshState();
+        if (state.host().isBlank() || state.username().isBlank()) {
+            statusBar.setStatus("SSH settings are incomplete");
+            openSettings();
+            return;
+        }
+
+        toolbar.setConnected(false);
+        statusBar.setStatus("Connecting...");
+        statusBar.setConnectionStatus(false);
+        toolbar.setEnabled(false);
+        connectionProgressDialog = new ConnectionProgressDialog(
+                this,
+                event -> cancelConnection());
+        SwingUtilities.invokeLater(() -> connectionProgressDialog.setVisible(true));
+        attachConnectionLogAppender();
+
+        connectWorker = new SwingWorker<Void, String>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                SSHClient client = new SSHClient();
+                client.addHostKeyVerifier(new PromiscuousVerifier());
+                publish("Connecting to " + state.host() + ":" + state.port());
+                client.connect(state.host(), state.port());
+                publish("Authenticating as " + state.username());
+                client.authPassword(state.username(), state.password());
+                SFTPClient sftp = client.newSFTPClient();
+                sshClient = client;
+                sftpClient = sftp;
+                publish("Opening remote directory " + state.remoteDirectory());
+                sftp.ls(state.remoteDirectory());
+                return null;
+            }
+
+            @Override
+            protected void process(java.util.List<String> messages) {
+                if (!messages.isEmpty() && connectionProgressDialog != null) {
+                    connectionProgressDialog.setMessage(messages.get(messages.size() - 1));
+                }
+            }
+
+            @Override
+            protected void done() {
+                toolbar.setEnabled(true);
+                try {
+                    get();
+                    detachConnectionLogAppender();
+                    if (connectionProgressDialog != null) {
+                        connectionProgressDialog.dispose();
+                        connectionProgressDialog = null;
+                    }
+                    toolbar.setConnected(true);
+                    statusBar.setStatus("Connected");
+                    statusBar.setConnectionStatus(true);
+                } catch (Exception e) {
+                    Throwable cause = e;
+                    if (e instanceof ExecutionException && e.getCause() != null) {
+                        cause = e.getCause();
+                    }
+                    disconnect();
+                    detachConnectionLogAppender();
+                    String message = cause.getMessage();
+                    String errorMessage = message == null || message.isBlank()
+                            ? cause.getClass().getSimpleName()
+                            : message;
+                    statusBar.setStatus("Connection failed: " + errorMessage);
+                    if (connectionProgressDialog != null) {
+                        connectionProgressDialog.setMessage(
+                                "Connection failed after the stages above");
+                        connectionProgressDialog.setFailure(cause);
+                    }
+                }
+            }
+        };
+        connectWorker.execute();
+    }
+
+    private void attachConnectionLogAppender() {
+        LoggerContext loggerContext =
+                (LoggerContext) LoggerFactory.getILoggerFactory();
+        connectionLogRoot = loggerContext.getLogger(
+                org.slf4j.Logger.ROOT_LOGGER_NAME);
+        AppenderBase<ILoggingEvent> appender = new AppenderBase<>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                StringBuilder line = new StringBuilder()
+                        .append(event.getLevel())
+                        .append(" ")
+                        .append(event.getLoggerName())
+                        .append(" - ")
+                        .append(event.getFormattedMessage());
+                if (event.getThrowableProxy() != null) {
+                    line.append(System.lineSeparator())
+                            .append(ThrowableProxyUtil.asString(event.getThrowableProxy()));
+                }
+
+                String message = line.toString();
+                SwingUtilities.invokeLater(() -> {
+                    if (connectionProgressDialog != null
+                            && connectionProgressDialog.isDisplayable()) {
+                        connectionProgressDialog.setMessage(message);
+                    }
+                });
+            }
+        };
+        appender.setContext(loggerContext);
+        appender.setName("FileSyncConnectionLog");
+        appender.start();
+        connectionLogAppender = appender;
+        connectionLogRoot.addAppender(appender);
+    }
+
+    private void detachConnectionLogAppender() {
+        if (connectionLogRoot != null && connectionLogAppender != null) {
+            connectionLogRoot.detachAppender(connectionLogAppender);
+            connectionLogAppender.stop();
+            connectionLogAppender = null;
+            connectionLogRoot = null;
+        }
+    }
+
+    private void cancelConnection() {
+        detachConnectionLogAppender();
+        if (connectionProgressDialog != null) {
+            connectionProgressDialog.dispose();
+            connectionProgressDialog = null;
+        }
+        if (connectWorker != null && !connectWorker.isDone()) {
+            connectWorker.cancel(true);
+        }
+        statusBar.setStatus("Connection cancelled");
+        statusBar.setConnectionStatus(false);
+        toolbar.setConnected(false);
+        toolbar.setEnabled(true);
+    }
+
+    private void disconnect() {
+        if (connectWorker != null && !connectWorker.isDone()) {
+            connectWorker.cancel(true);
+        }
+
+        if (sftpClient != null) {
+            try {
+                sftpClient.close();
+            } catch (Exception ignored) {
+            }
+            sftpClient = null;
+        }
+        if (sshClient != null) {
+            try {
+                sshClient.disconnect();
+            } catch (Exception ignored) {
+            }
+            sshClient = null;
+        }
+
+        toolbar.setConnected(false);
+        toolbar.setEnabled(true);
+        statusBar.setStatus("Disconnected");
+        statusBar.setConnectionStatus(false);
     }
 }

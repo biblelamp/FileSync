@@ -20,8 +20,7 @@ Planned.
 - [*] Basic user interface
 - [*] Local: navigating through folders and files
 - [*] Saving settings to a file + application icon
-- [ ] Server connection settings
-- [ ] Connecting to the server
+- [*] Server settings + connection to the server 
 - [ ] Server: navigating through folders and files
 - [ ] Copying files and folders
 - [ ] Folder synchronization

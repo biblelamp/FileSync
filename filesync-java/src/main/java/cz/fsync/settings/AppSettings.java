@@ -24,6 +24,11 @@ public class AppSettings {
     private static final String WINDOW_HEIGHT_KEY = "window.height";
     private static final String WINDOW_EXTENDED_STATE_KEY = "window.extendedState";
     private static final String WINDOW_FULLSCREEN_KEY = "window.fullscreen";
+    private static final String SSH_HOST_KEY = "ssh.host";
+    private static final String SSH_PORT_KEY = "ssh.port";
+    private static final String SSH_USERNAME_KEY = "ssh.username";
+    private static final String SSH_PASSWORD_KEY = "ssh.password";
+    private static final String SSH_REMOTE_DIRECTORY_KEY = "ssh.remoteDirectory";
     private static final String SETTINGS_DIRECTORY_NAME = ".filesync";
     private static final String SETTINGS_FILE_NAME = "settings.properties";
 
@@ -94,6 +99,35 @@ public class AppSettings {
         properties.setProperty(WINDOW_EXTENDED_STATE_KEY, Integer.toString(extendedState));
         properties.setProperty(WINDOW_FULLSCREEN_KEY, Boolean.toString(fullscreen));
         saveProperties(properties);
+    }
+
+    public SshState loadSshState() {
+        Properties properties = loadProperties();
+        Integer port = readInteger(properties, SSH_PORT_KEY);
+        return new SshState(
+                properties.getProperty(SSH_HOST_KEY, ""),
+                port == null || port <= 0 ? 22 : port,
+                properties.getProperty(SSH_USERNAME_KEY, ""),
+                properties.getProperty(SSH_PASSWORD_KEY, ""),
+                properties.getProperty(SSH_REMOTE_DIRECTORY_KEY, "/"));
+    }
+
+    public void saveSshState(SshState state) {
+        Properties properties = loadProperties();
+        setOptionalProperty(properties, SSH_HOST_KEY, state.host());
+        properties.setProperty(SSH_PORT_KEY, Integer.toString(state.port()));
+        setOptionalProperty(properties, SSH_USERNAME_KEY, state.username());
+        setOptionalProperty(properties, SSH_PASSWORD_KEY, state.password());
+        setOptionalProperty(properties, SSH_REMOTE_DIRECTORY_KEY, state.remoteDirectory());
+        saveProperties(properties);
+    }
+
+    private void setOptionalProperty(Properties properties, String key, String value) {
+        if (value == null || value.isBlank()) {
+            properties.remove(key);
+        } else {
+            properties.setProperty(key, value);
+        }
     }
 
     private Boolean readBoolean(Properties properties, String key) {
@@ -200,5 +234,13 @@ public class AppSettings {
     }
 
     public record WindowState(Rectangle bounds, int extendedState, boolean fullscreen) {
+    }
+
+    public record SshState(
+            String host,
+            int port,
+            String username,
+            String password,
+            String remoteDirectory) {
     }
 }
