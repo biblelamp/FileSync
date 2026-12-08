@@ -2,6 +2,7 @@ package cz.fsync.ui.panel;
 
 import cz.fsync.service.FileEntry;
 import cz.fsync.service.FileService;
+import cz.fsync.settings.AppSettings;
 import cz.fsync.ui.table.FileTableModel;
 
 import javax.swing.*;
@@ -17,8 +18,11 @@ public class LocalPanel extends JPanel {
 
     private final FileTableModel tableModel = new FileTableModel();
     private final FileService fileService = new FileService();
+    private final AppSettings appSettings = new AppSettings();
     private final JLabel headerLabel = new JLabel();
-    private Path currentDirectory = Path.of(System.getProperty("user.home"));
+    private JTable table;
+    private Path currentDirectory;
+    private Path selectedEntry;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
 
     public LocalPanel() {
@@ -27,9 +31,14 @@ public class LocalPanel extends JPanel {
 
         headerLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
 
-        JTable table = new JTable(tableModel);
+        table = new JTable(tableModel);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         table.setDefaultRenderer(Object.class, new FileEntryRenderer());
+        table.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting()) {
+                updateSelectedEntry(table);
+            }
+        });
         table.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent event) {
@@ -63,7 +72,48 @@ public class LocalPanel extends JPanel {
         SwingUtilities.invokeLater(() ->
                 setColumnWidths(table, scrollPane.getViewport().getExtentSize().width));
 
+        AppSettings.LocalState savedState = appSettings.loadLocalState();
+        currentDirectory = savedState.directory();
+        selectedEntry = savedState.selectedEntry();
         loadDirectory(currentDirectory);
+    }
+
+    public void saveSettings() {
+        appSettings.saveLocalState(currentDirectory, selectedEntry);
+    }
+
+    public void requestTableFocus() {
+        table.requestFocusInWindow();
+    }
+
+    private void updateSelectedEntry(JTable table) {
+        int selectedRow = table.getSelectedRow();
+        if (selectedRow < 0) {
+            selectedEntry = null;
+            return;
+        }
+
+        int modelRow = table.convertRowIndexToModel(selectedRow);
+        selectedEntry = fileService.resolveDirectoryEntry(
+                currentDirectory, tableModel.getEntryAt(modelRow)).toAbsolutePath().normalize();
+    }
+
+    private void restoreSelectedEntry(JTable table, Path entryPath) {
+        if (entryPath == null) {
+            return;
+        }
+
+        for (int row = 0; row < tableModel.getRowCount(); row++) {
+            FileEntry entry = tableModel.getEntryAt(row);
+            Path candidate = fileService.resolveDirectoryEntry(currentDirectory, entry)
+                    .toAbsolutePath().normalize();
+            if (candidate.equals(entryPath)) {
+                int viewRow = table.convertRowIndexToView(row);
+                table.setRowSelectionInterval(viewRow, viewRow);
+                table.scrollRectToVisible(table.getCellRect(viewRow, 0, true));
+                return;
+            }
+        }
     }
 
     private static void setColumnWidths(JTable table, int availableWidth) {
@@ -93,12 +143,15 @@ public class LocalPanel extends JPanel {
 
         Path destination = fileService.resolveDirectoryEntry(currentDirectory, entry);
         if (destination != null) {
+            selectedEntry = null;
+            table.clearSelection();
             loadDirectory(destination);
         }
     }
 
     private void loadDirectory(Path directory) {
         currentDirectory = directory;
+        table.setEnabled(false);
         headerLabel.setText("LOCAL → Loading...");
         headerLabel.setToolTipText(directory.toString());
 
@@ -119,7 +172,9 @@ public class LocalPanel extends JPanel {
                     return;
                 }
                 try {
+                    Path entryToRestore = selectedEntry;
                     tableModel.setEntries(get());
+                    restoreSelectedEntry(table, entryToRestore);
                     headerLabel.setText("LOCAL → " + directory);
                 } catch (CancellationException e) {
                     return;
@@ -133,6 +188,8 @@ public class LocalPanel extends JPanel {
                     String message = cause.getMessage();
                     headerLabel.setText("LOCAL → " + directory + " — Could not read directory: "
                             + (message == null ? cause.getClass().getSimpleName() : message));
+                } finally {
+                    table.setEnabled(true);
                 }
             }
         };
