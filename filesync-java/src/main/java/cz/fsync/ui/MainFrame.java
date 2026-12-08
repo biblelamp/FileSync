@@ -33,6 +33,7 @@ public class MainFrame extends JFrame {
     private ConnectionProgressDialog connectionProgressDialog;
     private ch.qos.logback.classic.Logger connectionLogRoot;
     private Appender<ILoggingEvent> connectionLogAppender;
+    private RemotePanel remotePanel;
 
     public MainFrame() {
 
@@ -93,7 +94,7 @@ public class MainFrame extends JFrame {
                 event -> toggleConnection());
 
         LocalPanel localPanel = new LocalPanel();
-        RemotePanel remotePanel = new RemotePanel();
+        remotePanel = new RemotePanel();
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent event) {
@@ -207,6 +208,11 @@ public class MainFrame extends JFrame {
                     toolbar.setConnected(true);
                     statusBar.setStatus("Connected");
                     statusBar.setConnectionStatus(true);
+                    AppSettings.SshState connectedState = appSettings.loadSshState();
+                    remotePanel.connect(
+                            sftpClient,
+                            connectedState.remoteDirectory(),
+                            connectedState.host());
                 } catch (Exception e) {
                     Throwable cause = e;
                     if (e instanceof ExecutionException && e.getCause() != null) {
@@ -283,6 +289,9 @@ public class MainFrame extends JFrame {
         if (connectWorker != null && !connectWorker.isDone()) {
             connectWorker.cancel(true);
         }
+        if (remotePanel != null) {
+            remotePanel.clear();
+        }
         statusBar.setStatus("Connection cancelled");
         statusBar.setConnectionStatus(false);
         toolbar.setConnected(false);
@@ -300,6 +309,9 @@ public class MainFrame extends JFrame {
             } catch (Exception ignored) {
             }
             sftpClient = null;
+        }
+        if (remotePanel != null) {
+            remotePanel.clear();
         }
         if (sshClient != null) {
             try {

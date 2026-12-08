@@ -1,7 +1,7 @@
 package cz.fsync.ui.panel;
 
 import cz.fsync.service.FileEntry;
-import cz.fsync.service.FileService;
+import cz.fsync.service.LocalNavigator;
 import cz.fsync.settings.AppSettings;
 import cz.fsync.ui.table.FileTableModel;
 
@@ -17,12 +17,10 @@ import java.util.concurrent.ExecutionException;
 public class LocalPanel extends JPanel {
 
     private final FileTableModel tableModel = new FileTableModel();
-    private final FileService fileService = new FileService();
     private final AppSettings appSettings = new AppSettings();
     private final JLabel headerLabel = new JLabel();
+    private LocalNavigator navigator;
     private JTable table;
-    private Path currentDirectory;
-    private Path selectedEntry;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
 
     public LocalPanel() {
@@ -73,13 +71,14 @@ public class LocalPanel extends JPanel {
                 setColumnWidths(table, scrollPane.getViewport().getExtentSize().width));
 
         AppSettings.LocalState savedState = appSettings.loadLocalState();
-        currentDirectory = savedState.directory();
-        selectedEntry = savedState.selectedEntry();
-        loadDirectory(currentDirectory);
+        navigator = new LocalNavigator(savedState.directory(), savedState.selectedEntry());
+        loadDirectory(navigator.getCurrentDirectory());
     }
 
     public void saveSettings() {
-        appSettings.saveLocalState(currentDirectory, selectedEntry);
+        appSettings.saveLocalState(
+                navigator.getCurrentDirectory(),
+                navigator.getSelectedEntry());
     }
 
     public void requestTableFocus() {
@@ -89,13 +88,12 @@ public class LocalPanel extends JPanel {
     private void updateSelectedEntry(JTable table) {
         int selectedRow = table.getSelectedRow();
         if (selectedRow < 0) {
-            selectedEntry = null;
+            navigator.clearSelectedEntry();
             return;
         }
 
         int modelRow = table.convertRowIndexToModel(selectedRow);
-        selectedEntry = fileService.resolveDirectoryEntry(
-                currentDirectory, tableModel.getEntryAt(modelRow)).toAbsolutePath().normalize();
+        navigator.selectEntry(tableModel.getEntryAt(modelRow));
     }
 
     private void restoreSelectedEntry(JTable table, Path entryPath) {
@@ -105,8 +103,11 @@ public class LocalPanel extends JPanel {
 
         for (int row = 0; row < tableModel.getRowCount(); row++) {
             FileEntry entry = tableModel.getEntryAt(row);
-            Path candidate = fileService.resolveDirectoryEntry(currentDirectory, entry)
-                    .toAbsolutePath().normalize();
+            Path candidate = navigator.resolveEntry(entry);
+            if (candidate == null) {
+                continue;
+            }
+            candidate = candidate.toAbsolutePath().normalize();
             if (candidate.equals(entryPath)) {
                 int viewRow = table.convertRowIndexToView(row);
                 table.setRowSelectionInterval(viewRow, viewRow);
@@ -141,19 +142,19 @@ public class LocalPanel extends JPanel {
             return;
         }
 
-        Path destination = fileService.resolveDirectoryEntry(currentDirectory, entry);
+        Path destination = navigator.navigateTo(entry);
         if (destination != null) {
-            selectedEntry = null;
             table.clearSelection();
             loadDirectory(destination);
         }
     }
 
     private void loadDirectory(Path directory) {
-        currentDirectory = directory;
+        navigator.setCurrentDirectory(directory);
+        Path normalizedDirectory = navigator.getCurrentDirectory();
         table.setEnabled(false);
         headerLabel.setText("LOCAL → Loading...");
-        headerLabel.setToolTipText(directory.toString());
+        headerLabel.setToolTipText(normalizedDirectory.toString());
 
         if (loadingWorker != null) {
             loadingWorker.cancel(true);
@@ -163,7 +164,7 @@ public class LocalPanel extends JPanel {
                 new SwingWorker<>() {
             @Override
             protected List<FileEntry> doInBackground() throws IOException {
-                return fileService.listDirectory(directory);
+                return navigator.listDirectory(normalizedDirectory);
             }
 
             @Override
@@ -172,21 +173,21 @@ public class LocalPanel extends JPanel {
                     return;
                 }
                 try {
-                    Path entryToRestore = selectedEntry;
+                    Path entryToRestore = navigator.getSelectedEntry();
                     tableModel.setEntries(get());
                     restoreSelectedEntry(table, entryToRestore);
-                    headerLabel.setText("LOCAL → " + directory);
+                    headerLabel.setText("LOCAL → " + normalizedDirectory);
                 } catch (CancellationException e) {
                     return;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    headerLabel.setText("LOCAL → " + directory + " — Loading was interrupted.");
+                    headerLabel.setText("LOCAL → " + normalizedDirectory + " — Loading was interrupted.");
                     tableModel.setEntries(List.of());
                 } catch (ExecutionException e) {
                     tableModel.setEntries(List.of());
                     Throwable cause = e.getCause();
                     String message = cause.getMessage();
-                    headerLabel.setText("LOCAL → " + directory + " — Could not read directory: "
+                    headerLabel.setText("LOCAL → " + normalizedDirectory + " — Could not read directory: "
                             + (message == null ? cause.getClass().getSimpleName() : message));
                 } finally {
                     table.setEnabled(true);

@@ -16,6 +16,8 @@ import java.awt.Rectangle;
 public class AppSettings {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AppSettings.class);
+
+    private final WindowsCredentialManager credentialManager = new WindowsCredentialManager();
     private static final String LOCAL_DIRECTORY_KEY = "local.directory";
     private static final String LOCAL_SELECTED_ENTRY_KEY = "local.selectedEntry";
     private static final String WINDOW_X_KEY = "window.x";
@@ -104,11 +106,50 @@ public class AppSettings {
     public SshState loadSshState() {
         Properties properties = loadProperties();
         Integer port = readInteger(properties, SSH_PORT_KEY);
+        String host = properties.getProperty(SSH_HOST_KEY, "");
+        int resolvedPort = port == null || port <= 0 ? 22 : port;
+        String username = properties.getProperty(SSH_USERNAME_KEY, "");
+
+        String password = "";
+        String legacyPassword = properties.getProperty(SSH_PASSWORD_KEY);
+        if (credentialManager.isSupported()) {
+            if (legacyPassword != null) {
+                if (!legacyPassword.isBlank()) {
+                    try {
+                        credentialManager.save(
+                                credentialTarget(host, resolvedPort, username),
+                                legacyPassword);
+                        password = legacyPassword;
+                        properties.remove(SSH_PASSWORD_KEY);
+                        saveProperties(properties);
+                        LOGGER.info("Migrated the SSH password to Windows Credential Manager");
+                    } catch (RuntimeException e) {
+                        LOGGER.error("Could not migrate the SSH password", e);
+                    }
+                } else {
+                    properties.remove(SSH_PASSWORD_KEY);
+                    saveProperties(properties);
+                }
+            } else if (!host.isBlank() && !username.isBlank()) {
+                try {
+                    String storedPassword = credentialManager.load(
+                            credentialTarget(host, resolvedPort, username));
+                    password = storedPassword == null ? "" : storedPassword;
+                } catch (RuntimeException e) {
+                    LOGGER.error("Could not read the SSH password from Windows Credential Manager", e);
+                }
+            }
+        } else if (legacyPassword != null) {
+            properties.remove(SSH_PASSWORD_KEY);
+            saveProperties(properties);
+            LOGGER.warn("SSH passwords are not stored on unsupported platforms");
+        }
+
         return new SshState(
-                properties.getProperty(SSH_HOST_KEY, ""),
-                port == null || port <= 0 ? 22 : port,
-                properties.getProperty(SSH_USERNAME_KEY, ""),
-                properties.getProperty(SSH_PASSWORD_KEY, ""),
+                host,
+                resolvedPort,
+                username,
+                password,
                 properties.getProperty(SSH_REMOTE_DIRECTORY_KEY, "/"));
     }
 
@@ -117,9 +158,27 @@ public class AppSettings {
         setOptionalProperty(properties, SSH_HOST_KEY, state.host());
         properties.setProperty(SSH_PORT_KEY, Integer.toString(state.port()));
         setOptionalProperty(properties, SSH_USERNAME_KEY, state.username());
-        setOptionalProperty(properties, SSH_PASSWORD_KEY, state.password());
         setOptionalProperty(properties, SSH_REMOTE_DIRECTORY_KEY, state.remoteDirectory());
+        properties.remove(SSH_PASSWORD_KEY);
+
+        if (credentialManager.isSupported()) {
+            try {
+                credentialManager.save(
+                        credentialTarget(state.host(), state.port(), state.username()),
+                        state.password());
+            } catch (RuntimeException e) {
+                LOGGER.error("Could not save the SSH password in Windows Credential Manager", e);
+            }
+        } else if (state.password() != null && !state.password().isBlank()) {
+            LOGGER.warn("SSH passwords are not stored on unsupported platforms");
+        }
         saveProperties(properties);
+    }
+
+    private String credentialTarget(String host, int port, String username) {
+        return "FileSync:SSH:"
+                + host + ":" + port + ":"
+                + username;
     }
 
     private void setOptionalProperty(Properties properties, String key, String value) {

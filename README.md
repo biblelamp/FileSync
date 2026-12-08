@@ -21,6 +21,6 @@ Planned.
 - [*] Local: navigating through folders and files
 - [*] Saving settings to a file + application icon
 - [*] Server settings + connection to the server 
-- [ ] Server: navigating through folders and files
+- [*] Server: navigating through folders and files
 - [ ] Copying files and folders
 - [ ] Folder synchronization
