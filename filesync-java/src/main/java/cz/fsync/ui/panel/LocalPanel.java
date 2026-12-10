@@ -10,6 +10,7 @@ import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -83,6 +84,32 @@ public class LocalPanel extends JPanel {
 
     public void requestTableFocus() {
         table.requestFocusInWindow();
+    }
+
+    public List<Path> getSelectedPaths() {
+        int[] selectedRows = table.getSelectedRows();
+        List<Path> selectedPaths = new ArrayList<>(selectedRows.length);
+        for (int selectedRow : selectedRows) {
+            int modelRow = table.convertRowIndexToModel(selectedRow);
+            FileEntry entry = tableModel.getEntryAt(modelRow);
+            if (!entry.parentEntry()) {
+                selectedPaths.add(navigator.resolveEntry(entry));
+            }
+        }
+        return List.copyOf(selectedPaths);
+    }
+
+    public Path getCurrentDirectory() {
+        return navigator.getCurrentDirectory();
+    }
+
+    public void refresh() {
+        navigator.clearSelectedEntry();
+        loadDirectory(navigator.getCurrentDirectory());
+    }
+
+    public void setTransferBusy(boolean busy) {
+        table.setEnabled(!busy);
     }
 
     private void updateSelectedEntry(JTable table) {

@@ -76,9 +76,6 @@ public class RemoteNavigator {
         if (entry.parentEntry()) {
             return getParent(currentDirectory);
         }
-        if (!entry.directory()) {
-            return null;
-        }
         return normalizeDirectory(
                 currentDirectory.equals("/")
                         ? "/" + entry.name()

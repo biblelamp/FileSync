@@ -16,12 +16,23 @@ public class ToolbarPanel extends JPanel {
             "Move", createSvgIcon("move.svg"));
     private final JButton syncButton = createToolButton(
             "Sync", createSvgIcon("sync.svg"));
+    private boolean connected;
+    private boolean transferInProgress;
 
     public ToolbarPanel(ActionListener settingsAction) {
         this(settingsAction, null);
     }
 
     public ToolbarPanel(ActionListener settingsAction, ActionListener connectAction) {
+        this(settingsAction, connectAction, null, null);
+    }
+
+    public ToolbarPanel(
+            ActionListener settingsAction,
+            ActionListener connectAction,
+            ActionListener copyAction,
+            ActionListener moveAction
+    ) {
 
         setLayout(new FlowLayout(FlowLayout.LEFT));
         setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
@@ -33,6 +44,12 @@ public class ToolbarPanel extends JPanel {
         copyButton.setEnabled(false);
         moveButton.setEnabled(false);
         syncButton.setEnabled(false);
+        if (copyAction != null) {
+            copyButton.addActionListener(copyAction);
+        }
+        if (moveAction != null) {
+            moveButton.addActionListener(moveAction);
+        }
         add(copyButton);
         add(moveButton);
         add(syncButton);
@@ -43,12 +60,23 @@ public class ToolbarPanel extends JPanel {
     }
 
     public void setConnected(boolean connected) {
+        this.connected = connected;
         connectButton.setText(connected ? "Disconnect" : "Connect");
         connectButton.setIcon(createSvgIcon(
                 connected ? "disconnect.svg" : "connect.svg"));
-        copyButton.setEnabled(connected);
-        moveButton.setEnabled(connected);
+        updateTransferButtons();
         syncButton.setEnabled(connected);
+    }
+
+    public void setTransferInProgress(boolean inProgress) {
+        transferInProgress = inProgress;
+        connectButton.setEnabled(!inProgress);
+        updateTransferButtons();
+    }
+
+    private void updateTransferButtons() {
+        copyButton.setEnabled(connected && !transferInProgress);
+        moveButton.setEnabled(connected && !transferInProgress);
     }
 
     private static JButton createToolButton(String text, Icon icon) {

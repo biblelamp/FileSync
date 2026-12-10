@@ -9,6 +9,7 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -88,6 +89,33 @@ public class RemotePanel extends JPanel {
         hostName = null;
         headerLabel.setText("REMOTE");
         headerLabel.setToolTipText(null);
+    }
+
+    public List<FileEntry> getSelectedEntries() {
+        int[] selectedRows = table.getSelectedRows();
+        List<FileEntry> selectedEntries = new ArrayList<>(selectedRows.length);
+        for (int selectedRow : selectedRows) {
+            int modelRow = table.convertRowIndexToModel(selectedRow);
+            FileEntry entry = tableModel.getEntryAt(modelRow);
+            if (!entry.parentEntry()) {
+                selectedEntries.add(entry);
+            }
+        }
+        return List.copyOf(selectedEntries);
+    }
+
+    public String getCurrentDirectory() {
+        return navigator == null ? null : navigator.getCurrentDirectory();
+    }
+
+    public void refresh() {
+        if (navigator != null) {
+            loadDirectory(navigator.getCurrentDirectory());
+        }
+    }
+
+    public void setTransferBusy(boolean busy) {
+        table.setEnabled(!busy && navigator != null);
     }
 
     private void openSelectedEntry() {

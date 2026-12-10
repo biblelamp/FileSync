@@ -8,6 +8,8 @@ import ch.qos.logback.core.AppenderBase;
 import net.schmizz.sshj.SSHClient;
 import net.schmizz.sshj.sftp.SFTPClient;
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier;
+import cz.fsync.service.FileEntry;
+import cz.fsync.service.FileTransferService;
 import cz.fsync.settings.AppSettings;
 import cz.fsync.ui.panel.LocalPanel;
 import cz.fsync.ui.panel.RemotePanel;
@@ -19,21 +21,27 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 
 public class MainFrame extends JFrame {
 
     private final AppSettings appSettings = new AppSettings();
+    private final FileTransferService fileTransferService = new FileTransferService();
     private Rectangle normalBounds;
     private StatusBar statusBar;
     private ToolbarPanel toolbar;
+    private LocalPanel localPanel;
+    private RemotePanel remotePanel;
     private SSHClient sshClient;
     private SFTPClient sftpClient;
     private SwingWorker<Void, String> connectWorker;
     private ConnectionProgressDialog connectionProgressDialog;
     private ch.qos.logback.classic.Logger connectionLogRoot;
     private Appender<ILoggingEvent> connectionLogAppender;
-    private RemotePanel remotePanel;
+    private SwingWorker<Void, Void> transferWorker;
 
     public MainFrame() {
 
@@ -91,9 +99,11 @@ public class MainFrame extends JFrame {
 
         toolbar = new ToolbarPanel(
                 event -> openSettings(),
-                event -> toggleConnection());
+                event -> toggleConnection(),
+                event -> transferSelected(false),
+                event -> transferSelected(true));
 
-        LocalPanel localPanel = new LocalPanel();
+        localPanel = new LocalPanel();
         remotePanel = new RemotePanel();
         addComponentListener(new ComponentAdapter() {
             @Override
@@ -143,6 +153,106 @@ public class MainFrame extends JFrame {
         add(splitPane, BorderLayout.CENTER);
         statusBar = new StatusBar();
         add(statusBar, BorderLayout.SOUTH);
+    }
+
+    private void transferSelected(boolean move) {
+        if (transferWorker != null && !transferWorker.isDone()) {
+            return;
+        }
+
+        List<Path> localSources = localPanel.getSelectedPaths();
+        List<FileEntry> remoteSources = remotePanel.getSelectedEntries();
+        if (!localSources.isEmpty() && !remoteSources.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Select items in only one panel.",
+                    "Cannot transfer items",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (localSources.isEmpty() && remoteSources.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Select one or more files or folders to transfer.",
+                    "Nothing selected",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        boolean localToRemote = !localSources.isEmpty();
+        String remoteDirectory = remotePanel.getCurrentDirectory();
+        if (remoteDirectory == null || sftpClient == null) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "The remote panel is not connected.",
+                    "Cannot transfer items",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        Path localDirectory = localPanel.getCurrentDirectory();
+        toolbar.setTransferInProgress(true);
+        localPanel.setTransferBusy(true);
+        remotePanel.setTransferBusy(true);
+        statusBar.setStatus((move ? "Moving " : "Copying ") + "items...");
+
+        transferWorker = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws IOException {
+                if (localToRemote) {
+                    if (move) {
+                        fileTransferService.moveLocalToRemote(
+                                localSources, remoteDirectory, sftpClient);
+                    } else {
+                        fileTransferService.copyLocalToRemote(
+                                localSources, remoteDirectory, sftpClient);
+                    }
+                } else if (move) {
+                    fileTransferService.moveRemoteToLocal(
+                            remoteSources, remoteDirectory, localDirectory, sftpClient);
+                } else {
+                    fileTransferService.copyRemoteToLocal(
+                            remoteSources, remoteDirectory, localDirectory, sftpClient);
+                }
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    statusBar.setStatus((move ? "Moved " : "Copied ")
+                            + (localToRemote ? localSources.size() : remoteSources.size())
+                            + " item(s)");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    statusBar.setStatus("Transfer interrupted");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    String message = cause.getMessage() == null
+                            ? cause.getClass().getSimpleName()
+                            : cause.getMessage();
+                    if (cause.getSuppressed().length > 0) {
+                        message += System.lineSeparator()
+                                + "Cleanup was incomplete; some partial destination data may remain.";
+                    }
+                    String statusMessage = cause.getMessage() == null
+                            ? cause.getClass().getSimpleName()
+                            : cause.getMessage();
+                    statusBar.setStatus("Transfer failed: " + statusMessage);
+                    JOptionPane.showMessageDialog(
+                            MainFrame.this,
+                            message,
+                            "Transfer failed",
+                            JOptionPane.ERROR_MESSAGE);
+                } finally {
+                    localPanel.refresh();
+                    remotePanel.refresh();
+                    toolbar.setTransferInProgress(false);
+                }
+            }
+        };
+        transferWorker.execute();
     }
 
     private void toggleConnection() {

@@ -7,7 +7,7 @@
 
     <groupId>cz.fsync</groupId>
     <artifactId>filesync-java</artifactId>
-    <version>0.0.5-SNAPSHOT</version>
+    <version>0.0.6-SNAPSHOT</version>
 
     <name>FileSync</name>
     <description>File synchronization over SFTP</description>
