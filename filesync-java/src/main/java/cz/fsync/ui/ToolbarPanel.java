@@ -14,10 +14,13 @@ public class ToolbarPanel extends JPanel {
             "Copy", createSvgIcon("copy.svg"));
     private final JButton moveButton = createToolButton(
             "Move", createSvgIcon("move.svg"));
+    private final JButton deleteButton = createToolButton(
+            "Delete", createSvgIcon("delete.svg"));
     private final JButton syncButton = createToolButton(
             "Sync", createSvgIcon("sync.svg"));
     private boolean connected;
     private boolean transferInProgress;
+    private boolean deleteSelectionAvailable;
 
     public ToolbarPanel(ActionListener settingsAction) {
         this(settingsAction, null);
@@ -32,6 +35,27 @@ public class ToolbarPanel extends JPanel {
             ActionListener connectAction,
             ActionListener copyAction,
             ActionListener moveAction
+    ) {
+        this(settingsAction, connectAction, copyAction, moveAction, null);
+    }
+
+    public ToolbarPanel(
+            ActionListener settingsAction,
+            ActionListener connectAction,
+            ActionListener copyAction,
+            ActionListener moveAction,
+            ActionListener syncAction
+    ) {
+        this(settingsAction, connectAction, copyAction, moveAction, syncAction, null);
+    }
+
+    public ToolbarPanel(
+            ActionListener settingsAction,
+            ActionListener connectAction,
+            ActionListener copyAction,
+            ActionListener moveAction,
+            ActionListener syncAction,
+            ActionListener deleteAction
     ) {
 
         setLayout(new FlowLayout(FlowLayout.LEFT));
@@ -50,8 +74,15 @@ public class ToolbarPanel extends JPanel {
         if (moveAction != null) {
             moveButton.addActionListener(moveAction);
         }
+        if (deleteAction != null) {
+            deleteButton.addActionListener(deleteAction);
+        }
+        if (syncAction != null) {
+            syncButton.addActionListener(syncAction);
+        }
         add(copyButton);
         add(moveButton);
+        add(deleteButton);
         add(syncButton);
         JButton settingsButton = createToolButton(
                 "Settings", createSvgIcon("settings.svg"));
@@ -65,18 +96,29 @@ public class ToolbarPanel extends JPanel {
         connectButton.setIcon(createSvgIcon(
                 connected ? "disconnect.svg" : "connect.svg"));
         updateTransferButtons();
-        syncButton.setEnabled(connected);
+        syncButton.setEnabled(connected && !transferInProgress);
     }
 
     public void setTransferInProgress(boolean inProgress) {
         transferInProgress = inProgress;
         connectButton.setEnabled(!inProgress);
         updateTransferButtons();
+        updateDeleteButton();
+    }
+
+    public void setDeleteSelectionAvailable(boolean available) {
+        deleteSelectionAvailable = available;
+        updateDeleteButton();
     }
 
     private void updateTransferButtons() {
         copyButton.setEnabled(connected && !transferInProgress);
         moveButton.setEnabled(connected && !transferInProgress);
+        syncButton.setEnabled(connected && !transferInProgress);
+    }
+
+    private void updateDeleteButton() {
+        deleteButton.setEnabled(deleteSelectionAvailable && !transferInProgress);
     }
 
     private static JButton createToolButton(String text, Icon icon) {

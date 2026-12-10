@@ -23,6 +23,7 @@ public class LocalPanel extends JPanel {
     private LocalNavigator navigator;
     private JTable table;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
+    private Runnable selectionChangeListener = () -> { };
 
     public LocalPanel() {
 
@@ -36,6 +37,7 @@ public class LocalPanel extends JPanel {
         table.getSelectionModel().addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting()) {
                 updateSelectedEntry(table);
+                selectionChangeListener.run();
             }
         });
         table.addMouseListener(new java.awt.event.MouseAdapter() {
@@ -86,6 +88,15 @@ public class LocalPanel extends JPanel {
         table.requestFocusInWindow();
     }
 
+    public void clearSelection() {
+        table.clearSelection();
+    }
+
+    public void setSelectionChangeListener(Runnable listener) {
+        selectionChangeListener = listener == null ? () -> { } : listener;
+        selectionChangeListener.run();
+    }
+
     public List<Path> getSelectedPaths() {
         int[] selectedRows = table.getSelectedRows();
         List<Path> selectedPaths = new ArrayList<>(selectedRows.length);
@@ -101,6 +112,20 @@ public class LocalPanel extends JPanel {
 
     public Path getCurrentDirectory() {
         return navigator.getCurrentDirectory();
+    }
+
+    public Path getSelectedDirectory() {
+        int selectedRow = table.getSelectedRow();
+        if (selectedRow < 0) {
+            return null;
+        }
+
+        int modelRow = table.convertRowIndexToModel(selectedRow);
+        FileEntry entry = tableModel.getEntryAt(modelRow);
+        if (!entry.directory() || entry.parentEntry()) {
+            return null;
+        }
+        return navigator.resolveEntry(entry);
     }
 
     public void refresh() {

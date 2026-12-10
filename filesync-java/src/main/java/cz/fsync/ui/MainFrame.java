@@ -10,6 +10,7 @@ import net.schmizz.sshj.sftp.SFTPClient;
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier;
 import cz.fsync.service.FileEntry;
 import cz.fsync.service.FileTransferService;
+import cz.fsync.service.SyncService;
 import cz.fsync.settings.AppSettings;
 import cz.fsync.ui.panel.LocalPanel;
 import cz.fsync.ui.panel.RemotePanel;
@@ -30,6 +31,7 @@ public class MainFrame extends JFrame {
 
     private final AppSettings appSettings = new AppSettings();
     private final FileTransferService fileTransferService = new FileTransferService();
+    private final SyncService syncService = new SyncService();
     private Rectangle normalBounds;
     private StatusBar statusBar;
     private ToolbarPanel toolbar;
@@ -42,6 +44,7 @@ public class MainFrame extends JFrame {
     private ch.qos.logback.classic.Logger connectionLogRoot;
     private Appender<ILoggingEvent> connectionLogAppender;
     private SwingWorker<Void, Void> transferWorker;
+    private SwingWorker<Void, Void> syncWorker;
 
     public MainFrame() {
 
@@ -101,10 +104,14 @@ public class MainFrame extends JFrame {
                 event -> openSettings(),
                 event -> toggleConnection(),
                 event -> transferSelected(false),
-                event -> transferSelected(true));
+                event -> transferSelected(true),
+                event -> openSyncComparison(),
+                event -> deleteSelectedLocalItems());
 
         localPanel = new LocalPanel();
         remotePanel = new RemotePanel();
+        localPanel.setSelectionChangeListener(this::localSelectionChanged);
+        remotePanel.setSelectionChangeListener(this::remoteSelectionChanged);
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent event) {
@@ -153,6 +160,31 @@ public class MainFrame extends JFrame {
         add(splitPane, BorderLayout.CENTER);
         statusBar = new StatusBar();
         add(statusBar, BorderLayout.SOUTH);
+    }
+
+    private void updateDeleteButton() {
+        if (toolbar == null || localPanel == null || remotePanel == null) {
+            return;
+        }
+        toolbar.setDeleteSelectionAvailable(
+                !localPanel.getSelectedPaths().isEmpty()
+                        && remotePanel.getSelectedEntries().isEmpty());
+    }
+
+    private void localSelectionChanged() {
+        if (localPanel != null && !localPanel.getSelectedPaths().isEmpty()
+                && remotePanel != null) {
+            remotePanel.clearSelection();
+        }
+        updateDeleteButton();
+    }
+
+    private void remoteSelectionChanged() {
+        if (remotePanel != null && !remotePanel.getSelectedEntries().isEmpty()
+                && localPanel != null) {
+            localPanel.clearSelection();
+        }
+        updateDeleteButton();
     }
 
     private void transferSelected(boolean move) {
@@ -253,6 +285,207 @@ public class MainFrame extends JFrame {
             }
         };
         transferWorker.execute();
+    }
+
+    private void openSyncComparison() {
+        if (syncWorker != null && !syncWorker.isDone()) {
+            return;
+        }
+        if (sftpClient == null || remotePanel.getCurrentDirectory() == null) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "The remote panel is not connected.",
+                    "Cannot compare folders",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        Path localDirectory = localPanel.getSelectedDirectory();
+        if (localDirectory == null) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Select a folder in the left panel.",
+                    "Cannot compare folders",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        String remoteDirectory = remotePanel.getCurrentDirectory();
+        String folderName = localDirectory.getFileName().toString();
+        SyncComparisonDialog dialog = new SyncComparisonDialog(
+                this,
+                folderName);
+        dialog.setLoading();
+
+        syncWorker = new SwingWorker<>() {
+            private SyncService.Comparison comparison;
+
+            @Override
+            protected Void doInBackground() throws Exception {
+                comparison = syncService.compare(
+                        localDirectory,
+                        remoteDirectory,
+                        folderName,
+                        sftpClient);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    dialog.setComparison(comparison.files());
+                    dialog.setSyncAction(selectedPaths ->
+                            syncSelectedFiles(
+                                    dialog,
+                                    localDirectory,
+                                    remoteDirectory,
+                                    folderName,
+                                    selectedPaths));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    dialog.setError("Reading was interrupted.");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    String message = cause.getMessage();
+                    dialog.setError(message == null
+                            ? cause.getClass().getSimpleName()
+                            : message);
+                }
+            }
+        };
+        syncWorker.execute();
+    }
+
+    private void deleteSelectedLocalItems() {
+        List<Path> selectedPaths = localPanel.getSelectedPaths();
+        if (selectedPaths.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Select one or more files or folders in the left panel.",
+                    "Nothing selected",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        String itemType = selectedPaths.stream()
+                .map(path -> java.nio.file.Files.isDirectory(path) ? "folder" : "file")
+                .distinct()
+                .count() == 1
+                ? (java.nio.file.Files.isDirectory(selectedPaths.get(0)) ? "folder" : "file")
+                : "items";
+        String itemDescription = selectedPaths.size() == 1
+                ? "the selected " + itemType
+                : selectedPaths.size() + " selected " + itemType;
+        Object[] options = {"Yes", "No"};
+        int answer = JOptionPane.showOptionDialog(
+                this,
+                "Do you really want to move " + itemDescription + " to the Recycle Bin?",
+                "Confirm deletion",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.QUESTION_MESSAGE,
+                null,
+                options,
+                options[1]);
+        if (answer != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        if (!java.awt.Desktop.isDesktopSupported()
+                || !java.awt.Desktop.getDesktop()
+                        .isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH)) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Moving items to the Recycle Bin is not supported on this system.",
+                    "Cannot delete items",
+                    JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        List<String> failures = new java.util.ArrayList<>();
+        int movedCount = 0;
+        for (Path path : selectedPaths) {
+            try {
+                if (java.awt.Desktop.getDesktop().moveToTrash(path.toFile())) {
+                    movedCount++;
+                } else {
+                    failures.add(path + ": could not move to the Recycle Bin.");
+                }
+            } catch (UnsupportedOperationException e) {
+                failures.add(path + ": "
+                        + (e.getMessage() == null
+                        ? e.getClass().getSimpleName()
+                        : e.getMessage()));
+            }
+        }
+
+        if (movedCount > 0) {
+            localPanel.refresh();
+            statusBar.setStatus("Moved " + movedCount + " item(s) to the Recycle Bin");
+        }
+        if (!failures.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    String.join(System.lineSeparator(), failures),
+                    movedCount == 0 ? "Could not delete items" : "Some items could not be deleted",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void syncSelectedFiles(
+            SyncComparisonDialog dialog,
+            Path localDirectory,
+            String remoteDirectory,
+            String folderName,
+            java.util.List<String> relativePaths
+    ) {
+        if (syncWorker != null && !syncWorker.isDone()) {
+            return;
+        }
+        dialog.setSyncInProgress(true);
+
+        syncWorker = new SwingWorker<>() {
+            private SyncService.Comparison comparison;
+
+            @Override
+            protected Void doInBackground() throws Exception {
+                comparison = syncService.synchronize(
+                        localDirectory,
+                        remoteDirectory,
+                        folderName,
+                        relativePaths,
+                        sftpClient);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    dialog.setComparison(comparison.files());
+                    statusBar.setStatus("Synchronized " + relativePaths.size()
+                            + " file(s)");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    dialog.setError("Synchronization was interrupted.");
+                } catch (Exception e) {
+                    Throwable cause = e instanceof ExecutionException
+                            ? e.getCause()
+                            : e;
+                    if (cause == null) {
+                        cause = e;
+                    }
+                    String message = cause.getMessage();
+                    dialog.setError(message == null
+                            ? cause.getClass().getSimpleName()
+                            : message);
+                } finally {
+                    dialog.setSyncInProgress(false);
+                    remotePanel.refresh();
+                }
+            }
+        };
+        syncWorker.execute();
     }
 
     private void toggleConnection() {

@@ -22,6 +22,7 @@ public class RemotePanel extends JPanel {
     private String hostName;
     private RemoteNavigator navigator;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
+    private Runnable selectionChangeListener = () -> { };
 
     public RemotePanel() {
         setLayout(new BorderLayout());
@@ -29,6 +30,11 @@ public class RemotePanel extends JPanel {
 
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         table.setDefaultRenderer(Object.class, new FileEntryRenderer());
+        table.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting()) {
+                selectionChangeListener.run();
+            }
+        });
         table.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent event) {
@@ -104,6 +110,15 @@ public class RemotePanel extends JPanel {
         return List.copyOf(selectedEntries);
     }
 
+    public void setSelectionChangeListener(Runnable listener) {
+        selectionChangeListener = listener == null ? () -> { } : listener;
+        selectionChangeListener.run();
+    }
+
+    public void clearSelection() {
+        table.clearSelection();
+    }
+
     public String getCurrentDirectory() {
         return navigator == null ? null : navigator.getCurrentDirectory();
     }
@@ -134,6 +149,7 @@ public class RemotePanel extends JPanel {
         }
 
         table.clearSelection();
+        selectionChangeListener.run();
         try {
             String destination = navigator.navigateTo(entry);
             if (destination != null) {

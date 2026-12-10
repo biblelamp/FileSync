@@ -23,4 +23,4 @@ Planned.
 - [*] Server settings + connection to the server 
 - [*] Server: navigating through folders and files
 - [*] Copying and moving files and folders
-- [ ] Folder synchronization
+- [*] Folder synchronization
