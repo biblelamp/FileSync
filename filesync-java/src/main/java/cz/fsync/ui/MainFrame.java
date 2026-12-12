@@ -656,6 +656,9 @@ public class MainFrame extends JFrame {
         if (remotePanel != null) {
             remotePanel.clear();
         }
+        if (localPanel != null) {
+            localPanel.restoreLastFocus();
+        }
         if (sshClient != null) {
             try {
                 sshClient.disconnect();

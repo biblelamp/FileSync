@@ -30,6 +30,10 @@ public class RemoteNavigator {
         return currentDirectory;
     }
 
+    public void setCurrentDirectory(String directory) {
+        currentDirectory = normalizeDirectory(directory);
+    }
+
     public List<FileEntry> listCurrentDirectory() throws IOException {
         List<FileEntry> entries = new ArrayList<>();
 

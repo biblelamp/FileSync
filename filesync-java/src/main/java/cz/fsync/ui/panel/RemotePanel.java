@@ -21,6 +21,8 @@ public class RemotePanel extends JPanel {
     private final JTable table = new JTable(tableModel);
     private String hostName;
     private RemoteNavigator navigator;
+    private String selectedEntryToRestore;
+    private boolean restoreTableFocusAfterLoad;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
     private Runnable selectionChangeListener = () -> { };
 
@@ -73,11 +75,15 @@ public class RemotePanel extends JPanel {
 
     public void connect(SFTPClient sftpClient, String remoteDirectory, String hostName) {
         this.hostName = hostName;
+        selectedEntryToRestore = null;
+        restoreTableFocusAfterLoad = false;
         try {
             navigator = new RemoteNavigator(sftpClient, remoteDirectory);
             loadDirectory(navigator.getCurrentDirectory());
         } catch (IOException e) {
             navigator = null;
+            selectedEntryToRestore = null;
+            restoreTableFocusAfterLoad = false;
             tableModel.setEntries(List.of());
             headerLabel.setText(hostName + " → Could not open directory: " + e.getMessage());
         }
@@ -89,6 +95,8 @@ public class RemotePanel extends JPanel {
             loadingWorker = null;
         }
         navigator = null;
+        selectedEntryToRestore = null;
+        restoreTableFocusAfterLoad = false;
         tableModel.setEntries(List.of());
         table.clearSelection();
         table.setEnabled(false);
@@ -148,19 +156,44 @@ public class RemotePanel extends JPanel {
             return;
         }
 
+        boolean tableHadFocus = table.isFocusOwner();
+        String previousDirectory = navigator.getCurrentDirectory();
+        String entryToRestore = entry.parentEntry()
+                ? getDirectoryName(navigator.getCurrentDirectory())
+                : "..";
+        String attemptedEntryName = entry.name();
         table.clearSelection();
         selectionChangeListener.run();
         try {
             String destination = navigator.navigateTo(entry);
             if (destination != null) {
-                loadDirectory(destination);
+                selectedEntryToRestore = entryToRestore;
+                restoreTableFocusAfterLoad = tableHadFocus;
+                loadDirectory(destination, previousDirectory, attemptedEntryName);
             }
         } catch (IOException e) {
-            headerLabel.setText(hostName + " → Could not open directory: " + e.getMessage());
+            selectedEntryToRestore = attemptedEntryName;
+            restoreSelectedEntry();
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Could not open folder: " + getErrorMessage(e),
+                    "Cannot open folder",
+                    JOptionPane.ERROR_MESSAGE);
+            if (tableHadFocus) {
+                SwingUtilities.invokeLater(table::requestFocusInWindow);
+            }
         }
     }
 
     private void loadDirectory(String directory) {
+        loadDirectory(directory, null, null);
+    }
+
+    private void loadDirectory(
+            String directory,
+            String restoreDirectoryOnFailure,
+            String attemptedEntryName
+    ) {
         table.setEnabled(false);
         headerLabel.setText(hostName + " → Loading...");
         headerLabel.setToolTipText(directory);
@@ -182,6 +215,7 @@ public class RemotePanel extends JPanel {
                 }
                 try {
                     tableModel.setEntries(get());
+                    restoreSelectedEntry();
                     headerLabel.setText(hostName + " → " + navigator.getCurrentDirectory());
                 } catch (CancellationException e) {
                     return;
@@ -190,20 +224,62 @@ public class RemotePanel extends JPanel {
                     tableModel.setEntries(List.of());
                     headerLabel.setText(hostName + " → Loading was interrupted.");
                 } catch (ExecutionException e) {
-                    tableModel.setEntries(List.of());
                     Throwable cause = e.getCause();
+                    if (restoreDirectoryOnFailure != null) {
+                        navigator.setCurrentDirectory(restoreDirectoryOnFailure);
+                        selectedEntryToRestore = attemptedEntryName;
+                        JOptionPane.showMessageDialog(
+                                RemotePanel.this,
+                                "Could not open folder: " + getErrorMessage(cause),
+                                "Cannot open folder",
+                                JOptionPane.ERROR_MESSAGE);
+                        loadDirectory(restoreDirectoryOnFailure);
+                        return;
+                    }
+                    tableModel.setEntries(List.of());
                     String message = cause.getMessage();
                     headerLabel.setText(hostName + " → Could not read directory: "
                             + (message == null ? cause.getClass().getSimpleName() : message));
                 } finally {
-                    if (navigator != null) {
+                    if (loadingWorker == this && navigator != null) {
                         table.setEnabled(true);
+                        if (restoreTableFocusAfterLoad) {
+                            restoreTableFocusAfterLoad = false;
+                            SwingUtilities.invokeLater(table::requestFocusInWindow);
+                        }
                     }
                 }
             }
         };
         loadingWorker = worker;
         worker.execute();
+    }
+
+    private void restoreSelectedEntry() {
+        if (selectedEntryToRestore == null) {
+            return;
+        }
+
+        for (int row = 0; row < tableModel.getRowCount(); row++) {
+            if (selectedEntryToRestore.equals(tableModel.getEntryAt(row).name())) {
+                int viewRow = table.convertRowIndexToView(row);
+                table.setRowSelectionInterval(viewRow, viewRow);
+                table.scrollRectToVisible(table.getCellRect(viewRow, 0, true));
+                selectedEntryToRestore = null;
+                return;
+            }
+        }
+        selectedEntryToRestore = null;
+    }
+
+    private static String getErrorMessage(Throwable cause) {
+        String message = cause.getMessage();
+        return message == null ? cause.getClass().getSimpleName() : message;
+    }
+
+    private static String getDirectoryName(String directory) {
+        int separator = directory.lastIndexOf('/');
+        return directory.substring(separator + 1);
     }
 
     private static void setColumnWidths(JTable table, int availableWidth) {

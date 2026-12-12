@@ -62,8 +62,8 @@ public class LocalNavigator {
         if (destination == null) {
             return null;
         }
+        selectedEntry = currentDirectory;
         setCurrentDirectory(destination);
-        clearSelectedEntry();
         return destination;
     }
 

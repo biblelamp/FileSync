@@ -21,6 +21,7 @@ public class LocalPanel extends JPanel {
     private final AppSettings appSettings = new AppSettings();
     private final JLabel headerLabel = new JLabel();
     private LocalNavigator navigator;
+    private Path lastFocusedEntry;
     private JTable table;
     private SwingWorker<List<FileEntry>, Void> loadingWorker;
     private Runnable selectionChangeListener = () -> { };
@@ -75,20 +76,32 @@ public class LocalPanel extends JPanel {
 
         AppSettings.LocalState savedState = appSettings.loadLocalState();
         navigator = new LocalNavigator(savedState.directory(), savedState.selectedEntry());
+        lastFocusedEntry = navigator.getSelectedEntry();
         loadDirectory(navigator.getCurrentDirectory());
     }
 
     public void saveSettings() {
+        Path selectedEntry = navigator.getSelectedEntry();
         appSettings.saveLocalState(
                 navigator.getCurrentDirectory(),
-                navigator.getSelectedEntry());
+                selectedEntry == null ? lastFocusedEntry : selectedEntry);
     }
 
     public void requestTableFocus() {
         table.requestFocusInWindow();
     }
 
+    public void restoreLastFocus() {
+        if (lastFocusedEntry != null) {
+            restoreSelectedEntry(table, lastFocusedEntry);
+        }
+        requestTableFocus();
+    }
+
     public void clearSelection() {
+        if (navigator.getSelectedEntry() != null) {
+            lastFocusedEntry = navigator.getSelectedEntry();
+        }
         table.clearSelection();
     }
 
@@ -145,7 +158,9 @@ public class LocalPanel extends JPanel {
         }
 
         int modelRow = table.convertRowIndexToModel(selectedRow);
-        navigator.selectEntry(tableModel.getEntryAt(modelRow));
+        FileEntry entry = tableModel.getEntryAt(modelRow);
+        navigator.selectEntry(entry);
+        lastFocusedEntry = navigator.getSelectedEntry();
     }
 
     private void restoreSelectedEntry(JTable table, Path entryPath) {
@@ -194,14 +209,23 @@ public class LocalPanel extends JPanel {
             return;
         }
 
+        Path previousDirectory = navigator.getCurrentDirectory();
+        table.clearSelection();
         Path destination = navigator.navigateTo(entry);
         if (destination != null) {
-            table.clearSelection();
-            loadDirectory(destination);
+            loadDirectory(destination, previousDirectory, entry);
         }
     }
 
     private void loadDirectory(Path directory) {
+        loadDirectory(directory, null, null);
+    }
+
+    private void loadDirectory(
+            Path directory,
+            Path restoreDirectoryOnFailure,
+            FileEntry attemptedEntry
+    ) {
         navigator.setCurrentDirectory(directory);
         Path normalizedDirectory = navigator.getCurrentDirectory();
         table.setEnabled(false);
@@ -236,13 +260,29 @@ public class LocalPanel extends JPanel {
                     headerLabel.setText("LOCAL → " + normalizedDirectory + " — Loading was interrupted.");
                     tableModel.setEntries(List.of());
                 } catch (ExecutionException e) {
-                    tableModel.setEntries(List.of());
                     Throwable cause = e.getCause();
                     String message = cause.getMessage();
+                    if (restoreDirectoryOnFailure != null) {
+                        navigator.setCurrentDirectory(restoreDirectoryOnFailure);
+                        navigator.selectEntry(attemptedEntry);
+                        JOptionPane.showMessageDialog(
+                                LocalPanel.this,
+                                "Could not open folder: "
+                                        + (message == null
+                                        ? cause.getClass().getSimpleName()
+                                        : message),
+                                "Cannot open folder",
+                                JOptionPane.ERROR_MESSAGE);
+                        loadDirectory(restoreDirectoryOnFailure);
+                        return;
+                    }
+                    tableModel.setEntries(List.of());
                     headerLabel.setText("LOCAL → " + normalizedDirectory + " — Could not read directory: "
                             + (message == null ? cause.getClass().getSimpleName() : message));
                 } finally {
-                    table.setEnabled(true);
+                    if (loadingWorker == this) {
+                        table.setEnabled(true);
+                    }
                 }
             }
         };

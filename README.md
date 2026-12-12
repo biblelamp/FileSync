@@ -18,9 +18,10 @@ Planned.
 ## Roadmap
 
 - [*] Basic user interface
-- [*] Local: navigating through folders and files
+- [*] Local: folders and files navigating 
 - [*] Saving settings to a file + application icon
 - [*] Server settings + connection to the server 
-- [*] Server: navigating through folders and files
+- [*] Server: folders and files navigating
 - [*] Copying and moving files and folders
-- [*] Folder synchronization
+- [*] Folder synchronization by size
+- [*] Improved folders and files navigation
