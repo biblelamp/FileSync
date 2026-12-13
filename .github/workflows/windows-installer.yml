@@ -1,0 +1,72 @@
+name: Windows installer
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build application
+        working-directory: filesync-java
+        run: mvn --batch-mode --no-transfer-progress clean package
+
+      - name: Build Windows installer
+        working-directory: filesync-java
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Release tag must use the vMAJOR.MINOR.PATCH format, for example v1.2.3."
+          }
+
+          $installerDirectory = Join-Path $PWD 'target\dist'
+          $applicationJar = Get-ChildItem 'target\jpackage-input' -Filter 'filesync-java-*.jar' |
+            Select-Object -First 1
+          if (-not $applicationJar) {
+            throw "Could not find the FileSync application JAR."
+          }
+
+          & "$env:JAVA_HOME\bin\jpackage.exe" `
+            --type msi `
+            --name FileSync `
+            --app-version $version `
+            --input 'target\jpackage-input' `
+            --dest $installerDirectory `
+            --main-jar $applicationJar.Name `
+            --main-class 'cz.fsync.app.FileSync' `
+            --add-modules 'java.base,java.desktop,java.naming,java.prefs,java.security.jgss,java.sql,jdk.crypto.ec' `
+            --win-menu `
+            --win-shortcut `
+            --win-upgrade-uuid '9b0f2c37-31d1-4f3e-b53a-2d21eb9db9a4'
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "jpackage failed with exit code $LASTEXITCODE."
+          }
+
+          $installer = Get-ChildItem $installerDirectory -Filter '*.msi' |
+            Select-Object -First 1
+          if (-not $installer) {
+            throw "jpackage did not produce an MSI installer."
+          }
+          "INSTALLER_PATH=$($installer.FullName)" >> $env:GITHUB_ENV
+
+      - name: Publish installer on GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER_PATH" --title "$env:GITHUB_REF_NAME" --generate-notes --verify-tag
