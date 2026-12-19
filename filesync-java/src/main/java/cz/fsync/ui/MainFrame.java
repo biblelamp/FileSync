@@ -522,7 +522,13 @@ public class MainFrame extends JFrame {
                 publish("Connecting to " + state.host() + ":" + state.port());
                 client.connect(state.host(), state.port());
                 publish("Authenticating as " + state.username());
-                client.authPassword(state.username(), state.password());
+                if (state.privateKeyPath().isBlank()) {
+                    client.authPassword(state.username(), state.password());
+                } else {
+                    client.authPublickey(
+                            state.username(),
+                            client.loadKeys(state.privateKeyPath()));
+                }
                 SFTPClient sftp = client.newSFTPClient();
                 sshClient = client;
                 sftpClient = sftp;

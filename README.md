@@ -25,3 +25,4 @@ Planned.
 - [*] Copying and moving files and folders
 - [*] Folder synchronization by size
 - [*] Improved folders and files navigation
+- [*] Connecting Using a Key

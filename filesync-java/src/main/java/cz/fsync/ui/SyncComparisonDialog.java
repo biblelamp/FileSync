@@ -11,6 +11,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 public class SyncComparisonDialog extends JDialog {
@@ -19,6 +20,7 @@ public class SyncComparisonDialog extends JDialog {
     private Consumer<List<String>> syncAction;
     private JTable table;
     private JButton syncButton;
+    private JCheckBox onlyNeedsSyncCheckBox;
 
     public SyncComparisonDialog(Window owner, String folderName) {
         super(owner, "Sync comparison: " + folderName, ModalityType.MODELESS);
@@ -48,8 +50,14 @@ public class SyncComparisonDialog extends JDialog {
         tablePanel.add(scrollPane, BorderLayout.CENTER);
         add(tablePanel, BorderLayout.CENTER);
 
+        JPanel footerPanel = new JPanel(new BorderLayout());
+        footerPanel.setBorder(BorderFactory.createEmptyBorder(0, 12, 12, 12));
+        onlyNeedsSyncCheckBox = new JCheckBox("Show only files that need syncing");
+        onlyNeedsSyncCheckBox.addActionListener(event ->
+                tableModel.setOnlyNeedsSync(onlyNeedsSyncCheckBox.isSelected()));
+        footerPanel.add(onlyNeedsSyncCheckBox, BorderLayout.WEST);
+
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttonPanel.setBorder(BorderFactory.createEmptyBorder(0, 12, 12, 12));
         JButton cancelButton = new JButton("Cancel");
         syncButton = new JButton("Sync");
         cancelButton.addActionListener(event -> dispose());
@@ -64,7 +72,8 @@ public class SyncComparisonDialog extends JDialog {
         });
         buttonPanel.add(cancelButton);
         buttonPanel.add(syncButton);
-        add(buttonPanel, BorderLayout.SOUTH);
+        footerPanel.add(buttonPanel, BorderLayout.EAST);
+        add(footerPanel, BorderLayout.SOUTH);
         getRootPane().setDefaultButton(cancelButton);
         setVisible(true);
     }
@@ -79,11 +88,13 @@ public class SyncComparisonDialog extends JDialog {
     }
 
     public void setLoading() {
-        tableModel.setRows(List.of(new ComparisonRow("Loading...", false, "")));
+        tableModel.setRows(List.of(
+                new ComparisonRow("Loading...", false, "", null, -1, -1)));
     }
 
     public void setError(String message) {
-        tableModel.setRows(List.of(new ComparisonRow("Could not read folders:", false, message)));
+        tableModel.setRows(List.of(
+                new ComparisonRow("Could not read folders:", false, message, null, -1, -1)));
     }
 
     public void setComparison(List<SyncService.FileComparison> files) {
@@ -92,12 +103,22 @@ public class SyncComparisonDialog extends JDialog {
             rows.add(new ComparisonRow(
                     file.localPath(),
                     file.needsSync(),
-                    file.remotePath()));
+                    file.remotePath(),
+                    file.needsSync(),
+                    file.localSize(),
+                    file.remoteSize()));
         }
         tableModel.setRows(rows);
     }
 
-    private record ComparisonRow(String localPath, Boolean selected, String remotePath) {
+    private record ComparisonRow(
+            String localPath,
+            Boolean selected,
+            String remotePath,
+            Boolean needsSync,
+            long localSize,
+            long remoteSize
+    ) {
     }
 
     private static class ActionCellRenderer extends JPanel
@@ -184,9 +205,28 @@ public class SyncComparisonDialog extends JDialog {
     private static class ComparisonTableModel extends AbstractTableModel {
         private final String[] columns = {"Local files", "Sync", "Remote files"};
         private List<ComparisonRow> rows = List.of();
+        private List<Integer> visibleRowIndices = List.of();
+        private boolean onlyNeedsSync;
 
         void setRows(List<ComparisonRow> rows) {
             this.rows = new ArrayList<>(rows);
+            refreshVisibleRows();
+        }
+
+        void setOnlyNeedsSync(boolean onlyNeedsSync) {
+            this.onlyNeedsSync = onlyNeedsSync;
+            refreshVisibleRows();
+        }
+
+        private void refreshVisibleRows() {
+            List<Integer> visible = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                if (!onlyNeedsSync || rows.get(i).needsSync() == null
+                        || rows.get(i).needsSync()) {
+                    visible.add(i);
+                }
+            }
+            visibleRowIndices = visible;
             fireTableDataChanged();
         }
 
@@ -202,7 +242,7 @@ public class SyncComparisonDialog extends JDialog {
 
         @Override
         public int getRowCount() {
-            return rows.size();
+            return visibleRowIndices.size();
         }
 
         @Override
@@ -222,7 +262,7 @@ public class SyncComparisonDialog extends JDialog {
 
         @Override
         public boolean isCellEditable(int rowIndex, int columnIndex) {
-            return columnIndex == 1 && !rows.get(rowIndex).localPath().isBlank();
+            return columnIndex == 1 && !getRow(rowIndex).localPath().isBlank();
         }
 
         @Override
@@ -230,24 +270,47 @@ public class SyncComparisonDialog extends JDialog {
             if (columnIndex != 1) {
                 return;
             }
-            ComparisonRow row = rows.get(rowIndex);
-            rows.set(rowIndex, new ComparisonRow(
+            int sourceRowIndex = visibleRowIndices.get(rowIndex);
+            ComparisonRow row = rows.get(sourceRowIndex);
+            rows.set(sourceRowIndex, new ComparisonRow(
                     row.localPath(),
                     Boolean.TRUE.equals(value),
-                    row.remotePath()));
+                    row.remotePath(),
+                    row.needsSync(),
+                    row.localSize(),
+                    row.remoteSize()));
             fireTableCellUpdated(rowIndex, columnIndex);
         }
 
         @Override
         public Object getValueAt(int rowIndex, int columnIndex) {
-            ComparisonRow row = rows.get(rowIndex);
+            ComparisonRow row = getRow(rowIndex);
             if (columnIndex == 0) {
-                return row.localPath();
+                return row.localPath() + " (" + formatSize(row.localSize()) + ")";
             }
             if (columnIndex == 1) {
                 return row.selected();
             }
-            return row.remotePath();
+            return row.remotePath().isEmpty()
+                    ? row.remotePath()
+                    : row.remotePath() + " (" + formatSize(row.remoteSize()) + ")";
+        }
+
+        private ComparisonRow getRow(int rowIndex) {
+            return rows.get(visibleRowIndices.get(rowIndex));
+        }
+
+        private static String formatSize(long size) {
+            String[] units = {"B", "KB", "MB", "GB", "TB", "PB", "EB"};
+            double value = size;
+            int unitIndex = 0;
+            while (value >= 1024 && unitIndex < units.length - 1) {
+                value /= 1024;
+                unitIndex++;
+            }
+            return unitIndex == 0
+                    ? size + " " + units[unitIndex]
+                    : String.format(Locale.ROOT, "%.1f %s", value, units[unitIndex]);
         }
     }
 }

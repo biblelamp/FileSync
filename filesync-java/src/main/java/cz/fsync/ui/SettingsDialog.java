@@ -4,6 +4,7 @@ import cz.fsync.settings.AppSettings;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.File;
 
 public class SettingsDialog extends JDialog {
 
@@ -13,6 +14,7 @@ public class SettingsDialog extends JDialog {
             new SpinnerNumberModel(22, 1, 65535, 1));
     private final JTextField usernameField = new JTextField();
     private final JPasswordField passwordField = new JPasswordField();
+    private final JTextField privateKeyField = new JTextField();
     private final JTextField remoteDirectoryField = new JTextField("/");
 
     public SettingsDialog(Frame owner, AppSettings appSettings) {
@@ -22,7 +24,7 @@ public class SettingsDialog extends JDialog {
         setIconImage(loadApplicationIcon());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setResizable(false);
-        setSize(420, 270);
+        setSize(520, 310);
         setLocationRelativeTo(owner);
 
         initUi();
@@ -52,13 +54,14 @@ public class SettingsDialog extends JDialog {
         addField(form, labelConstraints, fieldConstraints, "Port:", portField, 1);
         addField(form, labelConstraints, fieldConstraints, "Username:", usernameField, 2);
         addPasswordField(form, labelConstraints, fieldConstraints, 3);
+        addPrivateKeyField(form, labelConstraints, fieldConstraints, 4);
         addField(
                 form,
                 labelConstraints,
                 fieldConstraints,
                 "Remote directory:",
                 remoteDirectoryField,
-                4);
+                5);
 
         JButton cancelButton = new JButton("Cancel");
         cancelButton.addActionListener(event -> dispose());
@@ -99,27 +102,41 @@ public class SettingsDialog extends JDialog {
             GridBagConstraints labelConstraints,
             GridBagConstraints fieldConstraints,
             int row) {
-        char defaultEchoChar = passwordField.getEchoChar();
-        JToggleButton revealPasswordButton = new JToggleButton("Show");
-        revealPasswordButton.setMargin(new Insets(2, 6, 2, 6));
-        revealPasswordButton.addActionListener(event -> {
-            if (revealPasswordButton.isSelected()) {
-                passwordField.setEchoChar((char) 0);
-                revealPasswordButton.setText("Hide");
-            } else {
-                passwordField.setEchoChar(defaultEchoChar);
-                revealPasswordButton.setText("Show");
-            }
-        });
-
-        JPanel passwordPanel = new JPanel(new BorderLayout(4, 0));
-        passwordPanel.add(passwordField, BorderLayout.CENTER);
-        passwordPanel.add(revealPasswordButton, BorderLayout.EAST);
-
         labelConstraints.gridy = row;
         fieldConstraints.gridy = row;
         form.add(new JLabel("Password:"), labelConstraints);
-        form.add(passwordPanel, fieldConstraints);
+        form.add(passwordField, fieldConstraints);
+    }
+
+    private void addPrivateKeyField(
+            JPanel form,
+            GridBagConstraints labelConstraints,
+            GridBagConstraints fieldConstraints,
+            int row) {
+        JButton browseButton = new JButton("Browse...");
+        browseButton.addActionListener(event -> choosePrivateKey());
+
+        JPanel privateKeyPanel = new JPanel(new BorderLayout(4, 0));
+        privateKeyPanel.add(privateKeyField, BorderLayout.CENTER);
+        privateKeyPanel.add(browseButton, BorderLayout.EAST);
+
+        labelConstraints.gridy = row;
+        fieldConstraints.gridy = row;
+        form.add(new JLabel("Private key:"), labelConstraints);
+        form.add(privateKeyPanel, fieldConstraints);
+    }
+
+    private void choosePrivateKey() {
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setDialogTitle("Select private key");
+        fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+        String currentPath = privateKeyField.getText().trim();
+        if (!currentPath.isEmpty()) {
+            fileChooser.setSelectedFile(new File(currentPath));
+        }
+        if (fileChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            privateKeyField.setText(fileChooser.getSelectedFile().getAbsolutePath());
+        }
     }
 
     private void loadSettings() {
@@ -128,12 +145,14 @@ public class SettingsDialog extends JDialog {
         portField.setValue(state.port());
         usernameField.setText(state.username());
         passwordField.setText(state.password());
+        privateKeyField.setText(state.privateKeyPath());
         remoteDirectoryField.setText(state.remoteDirectory());
     }
 
     private void saveSettings() {
         String host = hostField.getText().trim();
         String username = usernameField.getText().trim();
+        String privateKeyPath = privateKeyField.getText().trim();
         String remoteDirectory = remoteDirectoryField.getText().trim();
 
         if (host.isEmpty()) {
@@ -165,6 +184,7 @@ public class SettingsDialog extends JDialog {
                 port,
                 username,
                 new String(passwordField.getPassword()),
+                privateKeyPath,
                 remoteDirectory));
         dispose();
     }

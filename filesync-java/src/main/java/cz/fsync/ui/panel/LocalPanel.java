@@ -1,5 +1,6 @@
 package cz.fsync.ui.panel;
 
+import com.formdev.flatlaf.extras.FlatSVGIcon;
 import cz.fsync.service.FileEntry;
 import cz.fsync.service.LocalNavigator;
 import cz.fsync.settings.AppSettings;
@@ -8,6 +9,7 @@ import cz.fsync.ui.table.FileTableModel;
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,6 +22,9 @@ public class LocalPanel extends JPanel {
     private final FileTableModel tableModel = new FileTableModel();
     private final AppSettings appSettings = new AppSettings();
     private final JLabel headerLabel = new JLabel();
+    private final JLabel computerIcon = new JLabel(createSvgIcon("computer.svg", 20));
+    private final JButton browseButton = createBrowseButton();
+    private final JPanel headerPanel = new JPanel(new BorderLayout());
     private LocalNavigator navigator;
     private Path lastFocusedEntry;
     private JTable table;
@@ -30,7 +35,12 @@ public class LocalPanel extends JPanel {
 
         setLayout(new BorderLayout());
 
-        headerLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
+        computerIcon.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 4));
+        headerLabel.setBorder(BorderFactory.createEmptyBorder(5, 4, 5, 4));
+        headerPanel.add(computerIcon, BorderLayout.WEST);
+        headerPanel.add(headerLabel, BorderLayout.CENTER);
+        headerPanel.add(browseButton, BorderLayout.EAST);
+        browseButton.addActionListener(event -> chooseDirectory());
 
         table = new JTable(tableModel);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
@@ -62,7 +72,7 @@ public class LocalPanel extends JPanel {
             }
         });
 
-        add(headerLabel, BorderLayout.NORTH);
+        add(headerPanel, BorderLayout.NORTH);
         JScrollPane scrollPane = new JScrollPane(table);
         scrollPane.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override
@@ -148,6 +158,46 @@ public class LocalPanel extends JPanel {
 
     public void setTransferBusy(boolean busy) {
         table.setEnabled(!busy);
+        browseButton.setEnabled(!busy);
+    }
+
+    private void chooseDirectory() {
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setDialogTitle("Choose local folder");
+        fileChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        fileChooser.setAcceptAllFileFilterUsed(false);
+
+        Path currentDirectory = navigator.getCurrentDirectory();
+        if (currentDirectory != null) {
+            fileChooser.setCurrentDirectory(currentDirectory.toFile());
+        }
+
+        if (fileChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            File selectedDirectory = fileChooser.getSelectedFile();
+            if (selectedDirectory != null) {
+                navigator.clearSelectedEntry();
+                lastFocusedEntry = null;
+                table.clearSelection();
+                loadDirectory(selectedDirectory.toPath());
+            }
+        }
+    }
+
+    private JButton createBrowseButton() {
+        JButton button = new JButton(createSvgIcon("folder.svg", 18));
+        button.setToolTipText("Choose local folder");
+        button.setFocusable(false);
+        button.setMargin(new Insets(2, 8, 2, 8));
+        button.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 8));
+        return button;
+    }
+
+    private static FlatSVGIcon createSvgIcon(String fileName, int size) {
+        return new FlatSVGIcon(
+                "icons/" + fileName,
+                size,
+                size,
+                LocalPanel.class.getClassLoader());
     }
 
     private void updateSelectedEntry(JTable table) {
@@ -229,7 +279,7 @@ public class LocalPanel extends JPanel {
         navigator.setCurrentDirectory(directory);
         Path normalizedDirectory = navigator.getCurrentDirectory();
         table.setEnabled(false);
-        headerLabel.setText("LOCAL → Loading...");
+        headerLabel.setText("Loading...");
         headerLabel.setToolTipText(normalizedDirectory.toString());
 
         if (loadingWorker != null) {
@@ -252,12 +302,12 @@ public class LocalPanel extends JPanel {
                     Path entryToRestore = navigator.getSelectedEntry();
                     tableModel.setEntries(get());
                     restoreSelectedEntry(table, entryToRestore);
-                    headerLabel.setText("LOCAL → " + normalizedDirectory);
+                    headerLabel.setText(normalizedDirectory.toString());
                 } catch (CancellationException e) {
                     return;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    headerLabel.setText("LOCAL → " + normalizedDirectory + " — Loading was interrupted.");
+                    headerLabel.setText(normalizedDirectory + " — Loading was interrupted.");
                     tableModel.setEntries(List.of());
                 } catch (ExecutionException e) {
                     Throwable cause = e.getCause();
@@ -277,7 +327,7 @@ public class LocalPanel extends JPanel {
                         return;
                     }
                     tableModel.setEntries(List.of());
-                    headerLabel.setText("LOCAL → " + normalizedDirectory + " — Could not read directory: "
+                    headerLabel.setText(normalizedDirectory + " — Could not read directory: "
                             + (message == null ? cause.getClass().getSimpleName() : message));
                 } finally {
                     if (loadingWorker == this) {

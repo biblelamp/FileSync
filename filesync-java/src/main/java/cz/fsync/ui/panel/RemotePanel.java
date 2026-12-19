@@ -1,5 +1,6 @@
 package cz.fsync.ui.panel;
 
+import com.formdev.flatlaf.extras.FlatSVGIcon;
 import cz.fsync.service.FileEntry;
 import cz.fsync.service.RemoteNavigator;
 import cz.fsync.ui.table.FileTableModel;
@@ -75,6 +76,7 @@ public class RemotePanel extends JPanel {
 
     public void connect(SFTPClient sftpClient, String remoteDirectory, String hostName) {
         this.hostName = hostName;
+        headerLabel.setIcon(createServerIcon());
         selectedEntryToRestore = null;
         restoreTableFocusAfterLoad = false;
         try {
@@ -101,6 +103,7 @@ public class RemotePanel extends JPanel {
         table.clearSelection();
         table.setEnabled(false);
         hostName = null;
+        headerLabel.setIcon(null);
         headerLabel.setText("REMOTE");
         headerLabel.setToolTipText(null);
     }
@@ -275,6 +278,14 @@ public class RemotePanel extends JPanel {
     private static String getErrorMessage(Throwable cause) {
         String message = cause.getMessage();
         return message == null ? cause.getClass().getSimpleName() : message;
+    }
+
+    private static Icon createServerIcon() {
+        return new FlatSVGIcon(
+                "icons/server.svg",
+                20,
+                20,
+                RemotePanel.class.getClassLoader());
     }
 
     private static String getDirectoryName(String directory) {

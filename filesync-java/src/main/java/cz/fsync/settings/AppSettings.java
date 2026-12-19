@@ -30,6 +30,7 @@ public class AppSettings {
     private static final String SSH_PORT_KEY = "ssh.port";
     private static final String SSH_USERNAME_KEY = "ssh.username";
     private static final String SSH_PASSWORD_KEY = "ssh.password";
+    private static final String SSH_PRIVATE_KEY_PATH_KEY = "ssh.privateKeyPath";
     private static final String SSH_REMOTE_DIRECTORY_KEY = "ssh.remoteDirectory";
     private static final String SETTINGS_DIRECTORY_NAME = ".filesync";
     private static final String SETTINGS_FILE_NAME = "settings.properties";
@@ -150,6 +151,7 @@ public class AppSettings {
                 resolvedPort,
                 username,
                 password,
+                properties.getProperty(SSH_PRIVATE_KEY_PATH_KEY, ""),
                 properties.getProperty(SSH_REMOTE_DIRECTORY_KEY, "/"));
     }
 
@@ -158,6 +160,7 @@ public class AppSettings {
         setOptionalProperty(properties, SSH_HOST_KEY, state.host());
         properties.setProperty(SSH_PORT_KEY, Integer.toString(state.port()));
         setOptionalProperty(properties, SSH_USERNAME_KEY, state.username());
+        setOptionalProperty(properties, SSH_PRIVATE_KEY_PATH_KEY, state.privateKeyPath());
         setOptionalProperty(properties, SSH_REMOTE_DIRECTORY_KEY, state.remoteDirectory());
         properties.remove(SSH_PASSWORD_KEY);
 
@@ -300,6 +303,7 @@ public class AppSettings {
             int port,
             String username,
             String password,
+            String privateKeyPath,
             String remoteDirectory) {
     }
 }

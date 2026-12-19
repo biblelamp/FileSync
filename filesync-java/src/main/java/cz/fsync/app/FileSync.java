@@ -12,6 +12,7 @@ public class FileSync {
         SwingUtilities.invokeLater(() -> {
 
             FlatDarkLaf.setup();
+            UIManager.put("PasswordField.showRevealButton", true);
 
             new MainFrame().setVisible(true);
         });
